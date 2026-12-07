@@ -16,23 +16,17 @@ const form = vi.hoisted(() => ({
     processing: false,
 }));
 
+const Form = vi.hoisted(() =>
+    vi.fn(
+        ({ children }: { children: (props: { errors: Record<string, string>; processing: boolean }) => ReactNode }) => (
+            <form>{children(form)}</form>
+        ),
+    ),
+);
+
 vi.mock('@inertiajs/react', () => ({
     Head: () => null,
-    Form: ({
-        action,
-        method,
-        className,
-        children,
-    }: {
-        action: string;
-        method: string;
-        className?: string;
-        children: (props: typeof form) => ReactNode;
-    }) => (
-        <form action={action} data-method={method} className={className}>
-            {children(form)}
-        </form>
-    ),
+    Form,
     router,
 }));
 
@@ -42,15 +36,16 @@ const todos = [
     { id: 3, title: '本を読む', completed: false, created_at: '', updated_at: '' },
 ];
 
-function titles() {
-    return within(screen.getByRole('list'))
-        .getAllByRole('listitem')
-        .map((item) => within(item).getByRole('checkbox').getAttribute('aria-label'));
+function item(title: string) {
+    const element = screen.getByText(title).closest('li');
+    if (!element) throw new Error(`「${title}」の listitem が見つかりません`);
+    return element;
 }
 
 beforeEach(() => {
     form.errors = {};
     form.processing = false;
+    Form.mockClear();
     router.patch.mockReset();
     router.delete.mockReset();
 });
@@ -79,13 +74,13 @@ describe('Todos/Index', () => {
         render(<Index todos={todos} />);
 
         await user.click(screen.getByRole('button', { name: '未完了' }));
-        expect(titles()).toEqual(['牛乳を買う を完了にする', '本を読む を完了にする']);
+        expect(screen.getAllByRole('listitem')).toEqual([item('牛乳を買う'), item('本を読む')]);
 
         await user.click(screen.getByRole('button', { name: '完了' }));
-        expect(titles()).toEqual(['洗濯する を完了にする']);
+        expect(screen.getAllByRole('listitem')).toEqual([item('洗濯する')]);
 
         await user.click(screen.getByRole('button', { name: 'すべて' }));
-        expect(titles()).toHaveLength(3);
+        expect(screen.getAllByRole('listitem')).toHaveLength(3);
     });
 
     it('該当するTodoがないフィルターでは空メッセージを表示する', async () => {
@@ -101,11 +96,13 @@ describe('Todos/Index', () => {
         it('/todos にPOSTするフォームを表示する', () => {
             render(<Index todos={todos} />);
 
-            const input = screen.getByPlaceholderText('やることを入力...');
-            const element = input.closest('form');
-            expect(element).toHaveAttribute('action', '/todos');
-            expect(element).toHaveAttribute('data-method', 'post');
-            expect(input).toHaveAttribute('name', 'title');
+            expect(Form.mock.lastCall?.[0]).toMatchObject({
+                action: '/todos',
+                method: 'post',
+                resetOnSuccess: true,
+                options: { preserveScroll: true },
+            });
+            expect(screen.getByPlaceholderText('やることを入力...')).toHaveAttribute('name', 'title');
             expect(screen.getByRole('button', { name: '追加' })).toBeEnabled();
         });
 
@@ -140,8 +137,8 @@ describe('Todos/Index', () => {
             const user = userEvent.setup();
             render(<Index todos={todos} />);
 
-            const item = screen.getByText('本を読む').closest('li')!;
-            await user.click(within(item).getByRole('button', { name: '削除' }));
+            const todo = item('本を読む');
+            await user.click(within(todo).getByRole('button', { name: '削除' }));
 
             expect(router.delete).toHaveBeenCalledWith('/todos/3', { preserveScroll: true });
         });
@@ -155,33 +152,33 @@ describe('Todos/Index', () => {
             const user = userEvent.setup();
             render(<Index todos={todos} />);
 
-            const item = screen.getByText('牛乳を買う').closest('li')!;
-            await user.click(within(item).getByRole('button', { name: '編集' }));
+            const todo = item('牛乳を買う');
+            await user.click(within(todo).getByRole('button', { name: '編集' }));
 
-            const input = within(item).getByRole('textbox');
+            const input = within(todo).getByRole('textbox');
             expect(input).toHaveValue('牛乳を買う');
 
             await user.clear(input);
             await user.type(input, '豆乳を買う');
-            await user.click(within(item).getByRole('button', { name: '保存' }));
+            await user.click(within(todo).getByRole('button', { name: '保存' }));
 
             expect(router.patch).toHaveBeenCalledWith(
                 '/todos/1',
                 { title: '豆乳を買う' },
                 expect.objectContaining({ preserveScroll: true }),
             );
-            expect(within(item).queryByRole('textbox')).not.toBeInTheDocument();
+            expect(within(todo).queryByRole('textbox')).not.toBeInTheDocument();
         });
 
         it('タイトルのダブルクリックで編集モードになる', async () => {
             const user = userEvent.setup();
             render(<Index todos={todos} />);
 
-            const item = screen.getByText('牛乳を買う').closest('li')!;
-            await user.dblClick(within(item).getByText('牛乳を買う'));
+            const todo = item('牛乳を買う');
+            await user.dblClick(within(todo).getByText('牛乳を買う'));
 
-            expect(within(item).getByRole('textbox')).toHaveValue('牛乳を買う');
-            expect(within(item).getByRole('button', { name: '保存' })).toBeInTheDocument();
+            expect(within(todo).getByRole('textbox')).toHaveValue('牛乳を買う');
+            expect(within(todo).getByRole('button', { name: '保存' })).toBeInTheDocument();
         });
 
         it('保存に失敗したらエラーを表示して編集モードのままにする', async () => {
@@ -191,12 +188,12 @@ describe('Todos/Index', () => {
             const user = userEvent.setup();
             render(<Index todos={todos} />);
 
-            const item = screen.getByText('牛乳を買う').closest('li')!;
-            await user.click(within(item).getByRole('button', { name: '編集' }));
-            await user.click(within(item).getByRole('button', { name: '保存' }));
+            const todo = item('牛乳を買う');
+            await user.click(within(todo).getByRole('button', { name: '編集' }));
+            await user.click(within(todo).getByRole('button', { name: '保存' }));
 
-            expect(within(item).getByText('タイトルは255文字以内です')).toBeInTheDocument();
-            expect(within(item).getByRole('textbox')).toBeInTheDocument();
+            expect(within(todo).getByText('タイトルは255文字以内です')).toBeInTheDocument();
+            expect(within(todo).getByRole('textbox')).toBeInTheDocument();
         });
 
         it('キャンセルすると入力とエラーを元に戻す', async () => {
@@ -206,29 +203,29 @@ describe('Todos/Index', () => {
             const user = userEvent.setup();
             render(<Index todos={todos} />);
 
-            const item = screen.getByText('牛乳を買う').closest('li')!;
-            await user.click(within(item).getByRole('button', { name: '編集' }));
-            await user.clear(within(item).getByRole('textbox'));
-            await user.click(within(item).getByRole('button', { name: '保存' }));
-            await user.click(within(item).getByRole('button', { name: 'キャンセル' }));
+            const todo = item('牛乳を買う');
+            await user.click(within(todo).getByRole('button', { name: '編集' }));
+            await user.clear(within(todo).getByRole('textbox'));
+            await user.click(within(todo).getByRole('button', { name: '保存' }));
+            await user.click(within(todo).getByRole('button', { name: 'キャンセル' }));
 
-            expect(within(item).queryByRole('textbox')).not.toBeInTheDocument();
-            expect(within(item).queryByText('タイトルは必須です')).not.toBeInTheDocument();
+            expect(within(todo).queryByRole('textbox')).not.toBeInTheDocument();
+            expect(within(todo).queryByText('タイトルは必須です')).not.toBeInTheDocument();
 
-            await user.click(within(item).getByRole('button', { name: '編集' }));
-            expect(within(item).getByRole('textbox')).toHaveValue('牛乳を買う');
+            await user.click(within(todo).getByRole('button', { name: '編集' }));
+            expect(within(todo).getByRole('textbox')).toHaveValue('牛乳を買う');
         });
 
         it('Escapeキーで編集をキャンセルする', async () => {
             const user = userEvent.setup();
             render(<Index todos={todos} />);
 
-            const item = screen.getByText('牛乳を買う').closest('li')!;
-            await user.click(within(item).getByRole('button', { name: '編集' }));
-            await user.type(within(item).getByRole('textbox'), '追記{Escape}');
+            const todo = item('牛乳を買う');
+            await user.click(within(todo).getByRole('button', { name: '編集' }));
+            await user.type(within(todo).getByRole('textbox'), '追記{Escape}');
 
-            expect(within(item).queryByRole('textbox')).not.toBeInTheDocument();
-            expect(within(item).getByText('牛乳を買う')).toBeInTheDocument();
+            expect(within(todo).queryByRole('textbox')).not.toBeInTheDocument();
+            expect(within(todo).getByText('牛乳を買う')).toBeInTheDocument();
             expect(router.patch).not.toHaveBeenCalled();
         });
     });
