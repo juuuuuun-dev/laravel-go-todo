@@ -27,6 +27,11 @@ export default defineConfig({
         tailwindcss(),
         wgslVitePlugin(),
     ]),
+    test: {
+        environment: 'jsdom',
+        include: ['resources/js/**/*.test.{ts,tsx}'],
+        setupFiles: ['resources/js/tests/setup.ts'],
+    },
     server: {
         host: 'localhost',
         watch: { ignored: ['**/storage/**'] },
